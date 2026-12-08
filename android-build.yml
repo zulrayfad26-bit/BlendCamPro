@@ -1,0 +1,61 @@
+name: Build BlendCam Pro APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ekstrak BlendCamPro.zip (jika diunggah sebagai ZIP)
+        run: |
+          if [ -f BlendCamPro.zip ]; then
+            unzip -oq BlendCamPro.zip -d sumber
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v4
+
+      # Gradle ini hanya dipakai jika project tidak punya Gradle Wrapper
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.14.3'
+          cache-provider: basic
+
+      - name: Build APK debug
+        run: |
+          SETTINGS=$(find . -name 'settings.gradle' -o -name 'settings.gradle.kts' | grep -v __MACOSX | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "settings.gradle tidak ditemukan. Periksa isi ZIP."
+            exit 1
+          fi
+          cd "$(dirname "$SETTINGS")"
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            sed -i 's/\r$//' gradlew
+            bash gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+      - name: Siapkan BlendCamPro.apk
+        run: |
+          APK=$(find . -path '*/build/outputs/apk/*' -name '*.apk' | head -n 1)
+          test -s "$APK"
+          mkdir -p hasil
+          cp "$APK" hasil/BlendCamPro.apk
+          unzip -tq hasil/BlendCamPro.apk
+          ls -lh hasil/BlendCamPro.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: BlendCamPro-APK
+          path: hasil/BlendCamPro.apk
+          if-no-files-found: error
