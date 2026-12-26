@@ -1,0 +1,175 @@
+name: Build BlendCamPro Release APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build & Release BlendCamPro APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ekstrak BlendCamPro(2).zip
+        run: |
+          if [ ! -f "BlendCamPro(2).zip" ]; then
+            echo "ERROR: File 'BlendCamPro(2).zip' tidak ditemukan di root repository!"
+            ls -la
+            exit 1
+          fi
+          rm -rf build-src
+          unzip -oq "BlendCamPro(2).zip" -d build-src
+          SETTINGS=$(find build-src -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | grep -v "__MACOSX" | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle(.kts) tidak ditemukan setelah mengekstrak BlendCamPro(2).zip!"
+            find build-src -maxdepth 3
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project Android ditemukan di: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK (API 36 & Build Tools 35.0.0)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: |
+            platforms;android-36
+            build-tools;35.0.0
+            platform-tools
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Siapkan Release Signing Keystore
+        run: |
+          mkdir -p "$PROJECT_DIR/keystore"
+          if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > "$PROJECT_DIR/keystore/blendcampro-release.jks"
+            echo "Menggunakan release keystore dari GitHub Secrets."
+          else
+            keytool -genkeypair -v \
+              -keystore "$PROJECT_DIR/keystore/blendcampro-release.jks" \
+              -alias blendcampro \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "BlendCamPro2026!" \
+              -keypass "BlendCamPro2026!" \
+              -dname "CN=BlendCamPro, OU=Mobile, O=BlendCam, L=Jakarta, ST=DKI, C=ID"
+            echo "Release keystore dibuat otomatis agar APK Release siap langsung dipasang."
+          fi
+
+      - name: Build APK Release & Debug dengan Gradle
+        env:
+          KEYSTORE_PATH: keystore/blendcampro-release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'BlendCamPro2026!' }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'blendcampro' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || 'BlendCamPro2026!' }}
+        run: |
+          cd "$PROJECT_DIR"
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            sed -i 's/\r$//' gradlew
+            chmod +x gradlew
+            ./gradlew assembleRelease assembleDebug --no-daemon --stacktrace
+          else
+            gradle assembleRelease assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Verifikasi & Siapkan File APK Output
+        run: |
+          mkdir -p dist
+          REL_APK="$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
+          DBG_APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          test -s "$REL_APK"
+          test -s "$DBG_APK"
+
+          cp "$REL_APK" dist/BlendCamPro-v1.1.0-release.apk
+          cp "$DBG_APK" dist/BlendCamPro-v1.1.0-debug.apk
+
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT="$SDK_ROOT/build-tools/35.0.0"
+          echo "=== Verifikasi apksigner Release ==="
+          "$BT/apksigner" verify -v --print-certs dist/BlendCamPro-v1.1.0-release.apk
+          echo "=== Verifikasi zipalign Release ==="
+          "$BT/zipalign" -c -v 4 dist/BlendCamPro-v1.1.0-release.apk | tail -n 5
+          echo "=== Ukuran & SHA-256 ==="
+          ls -lh dist/
+          sha256sum dist/*.apk > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlendCamPro-v1.1.0-release-apk
+          path: |
+            dist/BlendCamPro-v1.1.0-release.apk
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlendCamPro-v1.1.0-debug-apk
+          path: dist/BlendCamPro-v1.1.0-debug.apk
+          if-no-files-found: error
+
+      - name: Buat atau Perbarui GitHub Release dengan APK Siap Pasang
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.1.0"
+          TITLE="BlendCam Pro v1.1.0 (Android 16 / Xiaomi 17T Ready)"
+          NOTES=$(cat <<'EOF'
+          ## BlendCam Pro v1.1.0 — Signed Release & Debug APK
+
+          Build otomatis berhasil melalui GitHub Actions dari `BlendCamPro(2).zip`.
+
+          ### Fitur Utama
+          - Kamera real-time Double Exposure berbasis **Camera2 + OpenGL ES 3.0**
+          - Mode **Dual-Zoom Live**, **Lock L1 + Live L2**, dan **2-Cam Concurrent**
+          - Zoom manual **Pinch-to-Zoom**, slider, dan preset (`0.5×/0.6×`, `1×`, `2×`, `3×`, `5×`)
+          - Zoom independen untuk **Layer 1 (L1)** & **Layer 2 (L2)** + tombol **Lock Zoom**
+          - Pengaturan **Opacity (0–100%)**, **Intensity (0–100%)**, dan 6 **Blend Mode** (`Normal`, `Screen`, `Multiply`, `Overlay`, `Lighten`, `Darken`)
+          - Ekspor resolusi penuh via **EGL14 Offscreen FBO** (JPEG/PNG) langsung ke galeri `DCIM/BlendCamPro`
+          - Kompatibel **Android 11–17 (`minSdk 30`, `targetSdk 36`)** & dioptimalkan untuk **Xiaomi 17T (HyperOS 3/4)**
+
+          ### Cara Pasang di Xiaomi 17T
+          1. Unduh **`BlendCamPro-v1.1.0-release.apk`** dari daftar Assets di bawah ini.
+          2. Ketuk file APK di File Manager → izinkan instalasi dari sumber tidak dikenal → **Install**.
+          EOF
+          )
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/BlendCamPro-v1.1.0-release.apk \
+              dist/BlendCamPro-v1.1.0-debug.apk \
+              dist/SHA256SUMS.txt \
+              --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" \
+              dist/BlendCamPro-v1.1.0-release.apk \
+              dist/BlendCamPro-v1.1.0-debug.apk \
+              dist/SHA256SUMS.txt \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi
