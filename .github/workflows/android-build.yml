@@ -75,7 +75,7 @@ jobs:
             echo "Release keystore dibuat otomatis agar APK Release siap langsung dipasang."
           fi
 
-      - name: Build APK Release & Debug dengan Gradle
+      - name: Jalankan Unit Test & Build APK Release + Debug dengan Gradle
         env:
           KEYSTORE_PATH: keystore/blendcampro-release.jks
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD || 'BlendCamPro2026!' }}
@@ -86,9 +86,9 @@ jobs:
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             sed -i 's/\r$//' gradlew
             chmod +x gradlew
-            ./gradlew assembleRelease assembleDebug --no-daemon --stacktrace
+            ./gradlew testDebugUnitTest assembleRelease assembleDebug --no-daemon --stacktrace
           else
-            gradle assembleRelease assembleDebug --no-daemon --stacktrace
+            gradle testDebugUnitTest assembleRelease assembleDebug --no-daemon --stacktrace
           fi
 
       - name: Verifikasi & Siapkan File APK Output
@@ -100,15 +100,15 @@ jobs:
           test -s "$REL_APK"
           test -s "$DBG_APK"
 
-          cp "$REL_APK" dist/BlendCamPro-v1.1.0-release.apk
-          cp "$DBG_APK" dist/BlendCamPro-v1.1.0-debug.apk
+          cp "$REL_APK" dist/BlendCamPro-v1.2.0-release.apk
+          cp "$DBG_APK" dist/BlendCamPro-v1.2.0-debug.apk
 
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BT="$SDK_ROOT/build-tools/35.0.0"
           echo "=== Verifikasi apksigner Release ==="
-          "$BT/apksigner" verify -v --print-certs dist/BlendCamPro-v1.1.0-release.apk
+          "$BT/apksigner" verify -v --print-certs dist/BlendCamPro-v1.2.0-release.apk
           echo "=== Verifikasi zipalign Release ==="
-          "$BT/zipalign" -c -v 4 dist/BlendCamPro-v1.1.0-release.apk | tail -n 5
+          "$BT/zipalign" -c -v 4 dist/BlendCamPro-v1.2.0-release.apk | tail -n 5
           echo "=== Ukuran & SHA-256 ==="
           ls -lh dist/
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
@@ -117,57 +117,55 @@ jobs:
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BlendCamPro-v1.1.0-release-apk
+          name: BlendCamPro-v1.2.0-release-apk
           path: |
-            dist/BlendCamPro-v1.1.0-release.apk
+            dist/BlendCamPro-v1.2.0-release.apk
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: BlendCamPro-v1.1.0-debug-apk
-          path: dist/BlendCamPro-v1.1.0-debug.apk
+          name: BlendCamPro-v1.2.0-debug-apk
+          path: dist/BlendCamPro-v1.2.0-debug.apk
           if-no-files-found: error
 
-      - name: Buat atau Perbarui GitHub Release dengan APK Siap Pasang
+      - name: Buat atau Perbarui GitHub Release v1.2.0 dengan APK Siap Pasang
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.1.0"
-          TITLE="BlendCam Pro v1.1.0 (Android 16 / Xiaomi 17T Ready)"
+          TAG="v1.2.0"
+          TITLE="BlendCam Pro v1.2.0 (Physical Multi-Lens Ultra-Wide/Main/Telephoto — Xiaomi 17T Ready)"
           NOTES=$(cat <<'EOF'
-          ## BlendCam Pro v1.1.0 — Signed Release & Debug APK
+          ## BlendCam Pro v1.2.0 — Physical Multi-Lens Camera2 Release
 
-          Build otomatis berhasil melalui GitHub Actions dari `BlendCamPro(2).zip`.
+          Build otomatis berhasil melalui GitHub Actions (termasuk unit test `LensClassifierTest`) dari `BlendCamPro(2).zip`.
 
-          ### Fitur Utama
-          - Kamera real-time Double Exposure berbasis **Camera2 + OpenGL ES 3.0**
-          - Mode **Dual-Zoom Live**, **Lock L1 + Live L2**, dan **2-Cam Concurrent**
-          - Zoom manual **Pinch-to-Zoom**, slider, dan preset (`0.5×/0.6×`, `1×`, `2×`, `3×`, `5×`)
-          - Zoom independen untuk **Layer 1 (L1)** & **Layer 2 (L2)** + tombol **Lock Zoom**
-          - Pengaturan **Opacity (0–100%)**, **Intensity (0–100%)**, dan 6 **Blend Mode** (`Normal`, `Screen`, `Multiply`, `Overlay`, `Lighten`, `Darken`)
-          - Ekspor resolusi penuh via **EGL14 Offscreen FBO** (JPEG/PNG) langsung ke galeri `DCIM/BlendCamPro`
-          - Kompatibel **Android 11–17 (`minSdk 30`, `targetSdk 36`)** & dioptimalkan untuk **Xiaomi 17T (HyperOS 3/4)**
+          ### Pembaruan Utama v1.2.0 (Pemilihan Sensor Fisik Sebenarnya)
+          - **Deteksi Dinamis Seluruh Kamera Belakang (Camera2 API):** Memindai seluruh `cameraIdList` dan `physicalCameraIds` tanpa hardcode ID kamera.
+          - **Klasifikasi Optik Akurat:** Menghitung panjang fokus ekuivalen 35mm (`LENS_INFO_AVAILABLE_FOCAL_LENGTHS` + `SENSOR_INFO_PHYSICAL_SIZE`) untuk mengidentifikasi sensor **Ultra-Wide (`0.6× UW`)**, **Utama (`1× Main`)**, dan **Telefoto (`5× Tele` / zoom optik perangkat)**.
+          - **Sensor Fisik Nyata:** Memilih `0.6× UW` atau `5× Tele` benar-benar membuka sensor fisik tersebut (langsung via standalone ID atau `OutputConfiguration.setPhysicalCameraId`) — tidak lagi menganggap digital zoom sebagai optical zoom.
+          - **Pemisahan Tegas Optik vs Digital & Diagnostik Real-Time:** Status pill menampilkan **OPTIK** vs **DIGITAL** serta ID sensor fisik aktif dari `CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID` (ketuk status pill `ⓘ` untuk detail lengkap seluruh sensor).
+          - **Dual Sensor Fisik Belakang + Fallback Cerdas:** Mendukung 2 kamera fisik belakang aktif bersamaan untuk L1 & L2 (via Logical Multi-Camera dual physical stream / Concurrent Rear Camera). Jika HAL perangkat menolak 2 sensor belakang bersamaan, aplikasi menampilkan pesan yang jelas dan menyediakan pergantian lensa fisik 1-ketuk (termasuk menggabungkan lensa berbeda lewat `Lock L1`, misalnya `0.6× UW` + `5× Tele`).
 
           ### Cara Pasang di Xiaomi 17T
-          1. Unduh **`BlendCamPro-v1.1.0-release.apk`** dari daftar Assets di bawah ini.
+          1. Unduh **`BlendCamPro-v1.2.0-release.apk`** dari daftar Assets di bawah ini.
           2. Ketuk file APK di File Manager → izinkan instalasi dari sumber tidak dikenal → **Install**.
           EOF
           )
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              dist/BlendCamPro-v1.1.0-release.apk \
-              dist/BlendCamPro-v1.1.0-debug.apk \
+              dist/BlendCamPro-v1.2.0-release.apk \
+              dist/BlendCamPro-v1.2.0-debug.apk \
               dist/SHA256SUMS.txt \
               --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
           else
             gh release create "$TAG" \
-              dist/BlendCamPro-v1.1.0-release.apk \
-              dist/BlendCamPro-v1.1.0-debug.apk \
+              dist/BlendCamPro-v1.2.0-release.apk \
+              dist/BlendCamPro-v1.2.0-debug.apk \
               dist/SHA256SUMS.txt \
               --title "$TITLE" \
               --notes "$NOTES" \
